@@ -2,6 +2,7 @@
 using Plugin.Maui.Audio.Sample.ViewModels;
 using Plugin.Maui.Audio;
 using SkiaSharp.Views.Maui.Controls.Hosting;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Plugin.Maui.Audio.Sample;
 
@@ -56,7 +57,9 @@ public static class MauiProgram
 		return builder.Build();
 	}
 
-	static void RegisterPageRoute<TPage, TPageViewModel>(
+	static void RegisterPageRoute<
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPage,
+		[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TPageViewModel>(
 		string route,
 		IServiceCollection services)
 		where TPage : ContentPage
