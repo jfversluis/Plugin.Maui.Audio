@@ -116,7 +116,7 @@ partial class AudioPlayer : IAudioPlayer
 
 	internal AudioPlayer(AudioPlayerOptions audioPlayerOptions)
 	{
-		if (emptySource == null)
+		if (emptySource is null)
 		{
 			byte[] empty = new byte[16];
 			int sampleRate = 44100;
@@ -139,7 +139,7 @@ partial class AudioPlayer : IAudioPlayer
 	/// <exception cref="FailedToLoadAudioException">Thrown when the audio stream cannot be loaded.</exception>
 	public void SetSource(Stream audioStream)
 	{
-		if (player != null)
+		if (player is not null)
 		{
 			Interlocked.Increment(ref playerGeneration);
 			if (finishedPlayingHandler is not null)
