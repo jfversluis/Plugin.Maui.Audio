@@ -51,6 +51,7 @@ public interface IAudioManager
 	/// <returns>A task that returns a new <see cref="IAudioPlayer"/> for the file.</returns>
 	/// <exception cref="ArgumentNullException"><paramref name="filePath"/> is null.</exception>
 	/// <exception cref="ArgumentException"><paramref name="filePath"/> is empty, whitespace, or not fully qualified.</exception>
+	/// <exception cref="FailedToLoadAudioException">The audio could not be loaded.</exception>
 	/// <exception cref="NotSupportedException">This audio manager or platform does not support playback from a file path.</exception>
 	Task<IAudioPlayer> CreatePlayerFromFileAsync(string filePath, AudioPlayerOptions? options = default)
 		=> Task.FromException<IAudioPlayer>(new NotSupportedException("This audio manager does not support playback from a file path."));

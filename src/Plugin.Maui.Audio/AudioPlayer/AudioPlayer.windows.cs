@@ -165,15 +165,37 @@ partial class AudioPlayer : IAudioPlayer
 
 		try
 		{
-			audioPlayer.fileSource = MediaSource.CreateFromStorageFile(file);
-			audioPlayer.player.Source = audioPlayer.fileSource;
 			await audioPlayer.SetPreferredOutputDeviceAsync(options.PreferredOutputDeviceName).ConfigureAwait(false);
+			audioPlayer.fileSource = MediaSource.CreateFromStorageFile(file);
+			await audioPlayer.OpenSourceAsync(audioPlayer.fileSource).ConfigureAwait(false);
 			return audioPlayer;
 		}
 		catch
 		{
 			audioPlayer.Dispose();
 			throw;
+		}
+	}
+
+	async Task OpenSourceAsync(MediaSource source)
+	{
+		var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		void OnOpened(MediaPlayer sender, object args) => opened.TrySetResult();
+		void OnOpenFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) =>
+			opened.TrySetException(new FailedToLoadAudioException($"Could not open the audio file: {args.ErrorMessage}"));
+
+		player.MediaOpened += OnOpened;
+		player.MediaFailed += OnOpenFailed;
+		try
+		{
+			player.Source = source;
+			await opened.Task.ConfigureAwait(false);
+		}
+		finally
+		{
+			player.MediaOpened -= OnOpened;
+			player.MediaFailed -= OnOpenFailed;
 		}
 	}
 
@@ -314,7 +336,10 @@ partial class AudioPlayer : IAudioPlayer
 
 			try
 			{
-				Stop(false);
+				if (player.PlaybackSession.CanPause)
+				{
+					Stop(false);
+				}
 			}
 			finally
 			{

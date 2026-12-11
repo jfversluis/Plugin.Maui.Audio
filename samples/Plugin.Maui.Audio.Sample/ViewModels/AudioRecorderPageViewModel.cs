@@ -244,24 +244,72 @@ public class AudioRecorderPageViewModel : BaseViewModel
 			using var cancellation = new CancellationTokenSource();
 			playbackCancellation = cancellation;
 			IsPlaying = true;
+			string errorMessage = null;
 
 			try
 			{
-				using var audioPlayer = new AsyncAudioPlayer(await audioManager.CreatePlayerFromFileAsync(recording.GetFilePath()));
-				if (!cancellation.IsCancellationRequested)
-				{
-					await audioPlayer.PlayAsync(cancellation.Token);
-				}
+				using var audioPlayer = await audioManager.CreatePlayerFromFileAsync(recording.GetFilePath());
+				await PlayToCompletionAsync(audioPlayer, cancellation.Token);
+			}
+			catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+			{
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FailedToLoadAudioException)
 			{
-				await AppShell.Current.DisplayAlertAsync("Playback failed", ex.Message, "OK");
+				errorMessage = ex.Message;
 			}
+#if ANDROID
+			catch (Java.IO.IOException ex)
+			{
+				errorMessage = ex.Message;
+			}
+#endif
 			finally
 			{
 				playbackCancellation = null;
 				IsPlaying = false;
 			}
+
+			if (errorMessage is not null && !cancellation.IsCancellationRequested)
+			{
+				await AppShell.Current.DisplayAlertAsync("Playback failed", errorMessage, "OK");
+			}
+		}
+	}
+
+	static async Task PlayToCompletionAsync(IAudioPlayer audioPlayer, CancellationToken cancellationToken)
+	{
+		var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		void OnPlaybackEnded(object sender, EventArgs args) => completion.TrySetResult();
+		void OnPlaybackError(object sender, EventArgs args)
+		{
+			var message = "The recording could not be played.";
+#if WINDOWS
+			if (args is MediaPlayerFailedEventArgsWrapper failure && !string.IsNullOrEmpty(failure.Error.ErrorMessage))
+			{
+				message = failure.Error.ErrorMessage;
+			}
+#endif
+			completion.TrySetException(new FailedToLoadAudioException(message));
+		}
+
+		audioPlayer.PlaybackEnded += OnPlaybackEnded;
+		audioPlayer.Error += OnPlaybackError;
+		try
+		{
+			using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
+			if (!completion.Task.IsCompleted)
+			{
+				audioPlayer.Play();
+			}
+
+			await completion.Task;
+		}
+		finally
+		{
+			audioPlayer.PlaybackEnded -= OnPlaybackEnded;
+			audioPlayer.Error -= OnPlaybackError;
 		}
 	}
 
