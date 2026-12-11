@@ -18,7 +18,7 @@ public class AudioRecorderPageViewModel : BaseViewModel
 	readonly IAudioManager audioManager;
 	readonly IDispatcher dispatcher;
 	IAudioRecorder audioRecorder;
-	AsyncAudioPlayer audioPlayer;
+	CancellationTokenSource playbackCancellation;
 	IAudioSource audioSource = null;
 	readonly Stopwatch recordingStopwatch = new Stopwatch();
 	bool isPlaying;
@@ -65,7 +65,7 @@ public class AudioRecorderPageViewModel : BaseViewModel
 	{
 		StartCommand = new Command(Start, () => !IsRecording);
 		StopCommand = new Command(Stop, () => IsRecording);
-		PlayCommand = new Command(PlayAudio, () => !IsPlaying);
+		PlayCommand = new Command(PlayAudio, () => !IsPlaying && audioSource is FileAudioSource);
 		StopPlayCommand = new Command(StopPlay, () => IsPlaying);
 
 		this.audioManager = audioManager;
@@ -239,21 +239,35 @@ public class AudioRecorderPageViewModel : BaseViewModel
 
 	async void PlayAudio()
 	{
-		if (audioSource != null)
+		if (audioSource is FileAudioSource recording)
 		{
-			audioPlayer = this.audioManager.CreateAsyncPlayer(((FileAudioSource)audioSource).GetAudioStream());
-
+			using var cancellation = new CancellationTokenSource();
+			playbackCancellation = cancellation;
 			IsPlaying = true;
 
-			await audioPlayer.PlayAsync(CancellationToken.None);
-
-			IsPlaying = false;
+			try
+			{
+				using var audioPlayer = new AsyncAudioPlayer(await audioManager.CreatePlayerFromFileAsync(recording.GetFilePath()));
+				if (!cancellation.IsCancellationRequested)
+				{
+					await audioPlayer.PlayAsync(cancellation.Token);
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FailedToLoadAudioException)
+			{
+				await AppShell.Current.DisplayAlertAsync("Playback failed", ex.Message, "OK");
+			}
+			finally
+			{
+				playbackCancellation = null;
+				IsPlaying = false;
+			}
 		}
 	}
 
 	void StopPlay()
 	{
-		audioPlayer.Stop();
+		playbackCancellation?.Cancel();
 	}
 
 	async void Start()
@@ -341,6 +355,7 @@ public class AudioRecorderPageViewModel : BaseViewModel
 		NotifyPropertyChanged(nameof(IsRecording));
 		StartCommand.ChangeCanExecute();
 		StopCommand.ChangeCanExecute();
+		PlayCommand.ChangeCanExecute();
 	}
 
 	void UpdateRecordingTime()
@@ -362,6 +377,6 @@ public class AudioRecorderPageViewModel : BaseViewModel
 
 	internal void OnNavigatedFrom()
 	{
-		audioPlayer?.Dispose();
+		StopPlay();
 	}
 }

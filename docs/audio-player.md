@@ -21,9 +21,23 @@ public class AudioPlayerViewModel
 }
 ```
 
+## Play a local file
+
+Use `CreatePlayerFromFileAsync` when you have a fully qualified local file path, such as a recording in `FileSystem.AppDataDirectory`. Keep the player alive while it plays and dispose it when you're done.
+
+```csharp
+var filePath = Path.Combine(FileSystem.AppDataDirectory, "recording.wav");
+var audioPlayer = await audioManager.CreatePlayerFromFileAsync(filePath);
+audioPlayer.Play();
+```
+
+If you already have a `FileAudioSource` from the recorder, pass its `GetFilePath()` result. The app must have permission to read the file; the factory does not request additional access. It does not accept a relative asset name or a URI.
+
+On Windows, `CreatePlayer(fileName)` still resolves the name under the packaged `Assets` folder. For packaged audio, keep using that overload on Windows or `CreatePlayer(await FileSystem.OpenAppPackageFileAsync(fileName))` across platforms.
+
 ## Configure the playback options
 
-When calling `CreatePlayer` it is possible to provide an optional parameter of type `AudioPlayerOptions`, this parameter makes it possible to customize the playback settings at the platform level. 
+`CreatePlayer` and `CreatePlayerFromFileAsync` accept an optional `AudioPlayerOptions` parameter to customize playback settings at the platform level.
 
 > [!NOTE]
 > Currently you can customize options for iOS, macOS, Android, and Windows.

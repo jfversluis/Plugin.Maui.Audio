@@ -43,6 +43,19 @@ public class AudioManager : IAudioManager
 		return new AudioPlayer(fileName, options ?? DefaultPlayerOptions);
 	}
 
+	/// <inheritdoc />
+	public async Task<IAudioPlayer> CreatePlayerFromFileAsync(string filePath, AudioPlayerOptions? options = default)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+
+		if (!Path.IsPathFullyQualified(filePath))
+		{
+			throw new ArgumentException("The audio file path must be fully qualified.", nameof(filePath));
+		}
+
+		return await AudioPlayer.CreateFromFileAsync(Path.GetFullPath(filePath), options ?? DefaultPlayerOptions).ConfigureAwait(false);
+	}
+
 	/// <inheritdoc cref="IAudioManager.CreateAsyncPlayer(string, AudioPlayerOptions)" />
 	public AsyncAudioPlayer CreateAsyncPlayer(Stream audioStream, AudioPlayerOptions? options = default) => new(CreatePlayer(audioStream));
 
