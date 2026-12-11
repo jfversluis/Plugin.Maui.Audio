@@ -26,7 +26,7 @@ public class AudioPlayerViewModel
 When calling `CreatePlayer` it is possible to provide an optional parameter of type `AudioPlayerOptions`, this parameter makes it possible to customize the playback settings at the platform level. 
 
 > [!NOTE]
-> Currently you can only customize options for iOS, macOS and Android.
+> Currently you can customize options for iOS, macOS, Android, and Windows.
 
 The following example shows how to configure your audio to blend in with existing audio being played on device on iOS and macOS:
 
@@ -58,6 +58,205 @@ audioManager.CreatePlayer(
 ```
 
 For more information, please refer to the Android documentation: https://developer.android.com/reference/android/media/AudioAttributes
+
+## Audio Focus and Interruption Handling
+
+The `AudioPlayer` automatically handles audio focus on Android and audio interruptions on iOS/macOS by default. This ensures proper behavior when your app interacts with other audio sources, such as phone calls, notifications, or other media apps.
+
+### Android Audio Focus
+
+On Android, the plugin automatically:
+- **Requests audio focus** when you call `Play()`, notifying the system that your app wants to play audio
+- **Abandons audio focus** when you call `Pause()` or `Stop()`, allowing other apps to take control
+- **Responds to focus changes** from other apps:
+  - **Permanent loss**: Stops playback (e.g., user starts music in another app)
+  - **Temporary loss**: Pauses playback and resumes when focus returns (e.g., phone call)
+  - **Audio ducking**: Temporarily lowers volume to 20% while other audio plays (e.g., navigation prompts), then restores full volume
+
+For more information, see the [Android Audio Focus documentation](https://developer.android.com/media/optimize/audio-focus).
+
+#### Configuring Audio Focus (Android)
+
+You can control audio focus behavior through the `AudioPlayerOptions`:
+
+```csharp
+var audioPlayer = audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"),
+    new AudioPlayerOptions
+    {
+#if ANDROID
+        ManageAudioFocus = false  // Disable automatic audio focus management
+#endif
+    });
+```
+
+When `ManageAudioFocus` is set to `false`, the player will not request or respond to audio focus changes, giving you full manual control.
+
+### iOS/macOS Audio Interruptions
+
+On iOS and macOS, the plugin automatically:
+- **Registers for interruption notifications** when the player is created
+- **Responds to interruptions**:
+  - **Interruption began**: Pauses playback (e.g., incoming phone call, alarm)
+  - **Interruption ended**: Resumes playback if the system indicates it should resume
+- **Unregisters** interruption observers when the player is disposed
+
+For more information, see the [iOS Audio Interruptions documentation](https://developer.apple.com/documentation/avfaudio/handling-audio-interruptions).
+
+#### Configuring Interruption Handling (iOS/macOS)
+
+You can control interruption handling behavior through the `AudioPlayerOptions`:
+
+```csharp
+var audioPlayer = audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"),
+    new AudioPlayerOptions
+    {
+#if IOS || MACCATALYST
+        HandleAudioInterruptions = false  // Disable automatic interruption handling
+#endif
+    });
+```
+
+When `HandleAudioInterruptions` is set to `false`, the player will not automatically pause or resume during interruptions, giving you full manual control.
+
+> [!NOTE]
+> By default, both `ManageAudioFocus` (Android) and `HandleAudioInterruptions` (iOS/macOS) are enabled (`true`). Your app will properly interact with system audio and other apps out of the box. The audio focus management is handled transparently - you can still control playback manually using `Play()`, `Pause()`, and `Stop()` methods. For backward compatibility, playback will continue even if audio focus cannot be acquired, though this is rare.
+
+### iOS/macOS Session Lifetime
+
+On iOS and macOS, the audio session (`AVAudioSession`) is a shared resource. By default, the plugin keeps the audio session active for the lifetime of the player. This is appropriate for media playback (music, podcasts, etc.) but may not be ideal for short sounds like notifications or text-to-speech.
+
+Use the `SessionLifetime` property to control what happens to the audio session when the player is disposed:
+
+| Value | Behavior |
+|-------|----------|
+| `KeepSessionAlive` (default) | Audio session remains active after the player is disposed. Other apps' audio stays interrupted. |
+| `EndSession` | Audio session is deactivated on disposal. |
+| `EndSessionAndNotifyOthers` | Audio session is deactivated on disposal AND other apps are notified so they can resume their audio. |
+
+#### Playing short sounds without interrupting other apps
+
+For notification sounds, text-to-speech, or other short audio clips, use `EndSessionAndNotifyOthers` and dispose the player when playback finishes:
+
+```csharp
+var player = audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("notification.mp3"),
+    new AudioPlayerOptions
+    {
+#if IOS || MACCATALYST
+        SessionLifetime = SessionLifetime.EndSessionAndNotifyOthers
+#endif
+    });
+
+void OnPlaybackEnded(object? sender, EventArgs e)
+{
+    player.PlaybackEnded -= OnPlaybackEnded;
+    player.Dispose();
+}
+
+player.PlaybackEnded += OnPlaybackEnded;
+player.Play();
+// When playback ends → player disposes → session deactivates → other apps resume
+```
+
+> [!TIP]
+> Unsubscribe from `PlaybackEnded` before disposing the player to prevent disposal from raising the same handler again. For repeated short sounds, create a new player each time rather than caching one. The overhead is minimal and this properly manages the shared audio session lifecycle without conflicting with other players or recorders.
+
+## Controlling Audio Output Device/Port
+
+You can control which audio output device or port is used for playback on all platforms.
+
+### Android - Output Device Selection
+
+On Android, you can specify which audio output device should be used for playback. This is useful when you want to ensure audio plays through a specific output, such as the device speaker, even when other outputs like Bluetooth are connected.
+
+```csharp
+audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"),
+    new AudioPlayerOptions
+    {
+#if ANDROID
+        PreferredOutputDevice = Plugin.Maui.Audio.AudioOutputDevice.Speaker
+#endif
+    });
+```
+
+This feature requires Android API 28 (Android 9.0 Pie) or higher. On older versions, the setting will be ignored and the system default routing will be used.
+
+Available output device options include:
+- `AudioOutputDevice.Default` - Use system default routing
+- `AudioOutputDevice.Speaker` - Built-in device speaker (loudspeaker)
+- `AudioOutputDevice.Earpiece` - Built-in earpiece (typically used for phone calls)
+- `AudioOutputDevice.WiredHeadset` - Wired headset or headphones with microphone
+- `AudioOutputDevice.WiredHeadphones` - Wired headphones without microphone
+- `AudioOutputDevice.BluetoothA2dp` - Bluetooth device with A2DP profile (e.g., Bluetooth headphones, car audio)
+- `AudioOutputDevice.BluetoothSco` - Bluetooth SCO device (typically used for phone calls)
+- `AudioOutputDevice.UsbDevice` - USB audio device
+- `AudioOutputDevice.UsbAccessory` - USB accessory
+- `AudioOutputDevice.AuxLine` - Auxiliary line connection (e.g., 3.5mm aux cable)
+
+**Note:** The system treats this as a preference, not a guarantee. If the requested device is not available or connected, the system will fall back to its default routing behavior.
+
+### iOS/macOS - Output Port Override
+
+On iOS, you can override the audio output port to force audio to play through the built-in speaker instead of the earpiece when no external audio devices are connected. This is primarily useful for `PlayAndRecord` sessions where the default output is the earpiece.
+
+> [!IMPORTANT]
+> The speaker override requires the audio session category to be set to `PlayAndRecord`. If your session uses the default `Playback` category, the plugin will automatically upgrade to `PlayAndRecord` when a speaker override is requested. Note that speaker override does **not** override wired headphones or Bluetooth — when those are connected, audio will route to them regardless of this setting. On Mac Catalyst, speaker override has no effect since Macs do not distinguish between speaker and earpiece routing.
+
+```csharp
+audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"),
+    new AudioPlayerOptions
+    {
+#if IOS || MACCATALYST
+        Category = AVFoundation.AVAudioSessionCategory.PlayAndRecord,
+        PreferredOutputPort = Plugin.Maui.Audio.AudioOutputPort.Speaker
+#endif
+    });
+```
+
+Available output port options include:
+- `AudioOutputPort.Default` - Use system default routing
+- `AudioOutputPort.Speaker` - Force output to built-in speaker
+
+**Note:** Unlike Android's per-player device selection, iOS uses a session-wide port override that affects all audio output on the device. The override remains in effect until explicitly changed back to `AudioOutputPort.Default` or all players using the override are disposed.
+
+### Windows - Output Device Selection
+
+On Windows, you can specify which audio output device should be used for playback by providing the device name (or a partial name match).
+
+```csharp
+audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"),
+    new AudioPlayerOptions
+    {
+#if WINDOWS
+        PreferredOutputDeviceName = "Speakers"
+#endif
+    });
+```
+
+The first audio render device whose name contains the specified value (case-insensitive) will be selected. If the specified device is not found, the system default audio device will be used.
+
+### Cross-Platform Example
+
+```csharp
+var options = new AudioPlayerOptions
+{
+#if ANDROID
+    PreferredOutputDevice = Plugin.Maui.Audio.AudioOutputDevice.Speaker,
+#elif IOS || MACCATALYST
+    Category = AVFoundation.AVAudioSessionCategory.PlayAndRecord,
+    PreferredOutputPort = Plugin.Maui.Audio.AudioOutputPort.Speaker,
+#elif WINDOWS
+    PreferredOutputDeviceName = "Speakers",
+#endif
+};
+var player = audioManager.CreatePlayer(await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"), options);
+player.Play(); // Audio plays through device speaker on all platforms
+```
 
 ## AudioPlayer API
 

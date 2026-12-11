@@ -6,6 +6,10 @@
 
 * Available on NuGet: <http://www.nuget.org/packages/Plugin.Maui.Audio> [![NuGet](https://img.shields.io/nuget/v/Plugin.Maui.Audio.svg?label=NuGet)](https://www.nuget.org/packages/Plugin.Maui.Audio/)
 
+### Trimming and Native AOT
+
+The plugin declares trimming and Native AOT compatibility with `IsAotCompatible`, enabling compatibility analyzers when building the library. Your application's target platform and .NET MAUI version determine whether Native AOT publishing is supported; this setting does not enable Native AOT in consuming applications.
+
 ## API Usage
 
 `Plugin.Maui.Audio` provides the `AudioManager` class that allows for the creation of [`AudioPlayers`](docs/audio-player.md) and [`AudioRecorders`](docs/audio-recorder.md) and [`AudioStreamers`](docs/audio-streamer.md). The `AudioManager` can be used with or without dependency injection.
@@ -68,6 +72,28 @@ Now that you know how to use the `AudioManager` class, please refer to the follo
 * [Record audio](docs/audio-recorder.md)
 * [Stream audio](docs/audio-streamer.md)
 * [Audio listeners](docs/audio-listeners.md)
+
+### Output Device Selection
+
+You can control which audio output device is used for playback. For example, force audio through the device speaker even when Bluetooth is connected:
+
+```csharp
+var player = audioManager.CreatePlayer(
+    await FileSystem.OpenAppPackageFileAsync("ukelele.mp3"),
+    new AudioPlayerOptions
+    {
+#if ANDROID
+        PreferredOutputDevice = Plugin.Maui.Audio.AudioOutputDevice.Speaker
+#elif IOS || MACCATALYST
+        Category = AVFoundation.AVAudioSessionCategory.PlayAndRecord,
+        PreferredOutputPort = Plugin.Maui.Audio.AudioOutputPort.Speaker
+#elif WINDOWS
+        PreferredOutputDeviceName = "Speakers"
+#endif
+    });
+```
+
+For more details, see the [Audio playback documentation](docs/audio-player.md#controlling-audio-output-deviceport).
 
 ## Supported Audio Formats
 

@@ -16,6 +16,15 @@ partial class AudioPlayer : IAudioPlayer
 	MemoryStream? stream;
 	bool isDisposed = false;
 	AudioStopwatch stopwatch = new(TimeSpan.Zero, 1.0);
+	Android.Media.AudioManager? audioManager;
+	AudioFocusRequestClass? audioFocusRequest;
+	AudioFocusChangeListener? audioFocusChangeListener;
+	bool wasPlayingBeforeFocusLoss = false;
+	double volumeBeforeDucking = 0;
+	AudioPlayerOptions? audioPlayerOptions;
+	AudioOutputDevice preferredOutputDevice = AudioOutputDevice.Default;
+
+	const double DuckingVolumeMultiplier = 0.2;
 
 	public double Duration => player.Duration <= -1 ? -1 : player.Duration / 1000.0;
 
@@ -75,8 +84,10 @@ partial class AudioPlayer : IAudioPlayer
 			isPlaying = false;
 			player.Reset();
 
-			// after reset, we need to prepare the audio source again
+			// reapply audio attributes and preferred device (Reset clears all configuration)
+			ConfigureAudioAttributes();
 			PrepareAudioSource();
+			SetPreferredOutputDevice(preferredOutputDevice);
 
 			// now we are going to update the speed parameter of the actual audio player
 
@@ -100,10 +111,7 @@ partial class AudioPlayer : IAudioPlayer
 				stopwatch.Start();
 				player.Start();
 			}
-			else // Explicitly pause the player if it was not playing before
-			{
-				player.Pause();
-			}
+			// If not playing, leave player in Prepared state (Pause is invalid here)
 		}
 		finally
 		{
@@ -189,6 +197,30 @@ partial class AudioPlayer : IAudioPlayer
 	internal AudioPlayer(AudioPlayerOptions audioPlayerOptions)
 	{
 		player = new MediaPlayer();
+		this.audioPlayerOptions = audioPlayerOptions;
+
+		// AudioManager is needed for both audio focus management and preferred output device
+		audioManager = (Android.Media.AudioManager?)Android.App.Application.Context.GetSystemService(Android.Content.Context.AudioService);
+
+		if (audioPlayerOptions.ManageAudioFocus)
+		{
+			audioFocusChangeListener = new AudioFocusChangeListener(this);
+		}
+
+		ConfigureAudioAttributes();
+
+		player.Completion += OnPlaybackEnded;
+
+		// Set preferred output device if specified (API 28+)
+		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDevice);
+	}
+
+	void ConfigureAudioAttributes()
+	{
+		if (audioPlayerOptions is null)
+		{
+			return;
+		}
 
 		if (OperatingSystem.IsAndroidVersionAtLeast(26))
 		{
@@ -200,6 +232,15 @@ partial class AudioPlayer : IAudioPlayer
 			if (audioAttributes is not null)
 			{
 				player.SetAudioAttributes(audioAttributes);
+
+				// Build audio focus request for Android 26+ only if audio focus management is enabled
+				if (audioPlayerOptions.ManageAudioFocus && audioManager is not null && audioFocusChangeListener is not null)
+				{
+					audioFocusRequest = new AudioFocusRequestClass.Builder(AudioFocus.Gain)?
+						.SetAudioAttributes(audioAttributes)?
+						.SetOnAudioFocusChangeListener(audioFocusChangeListener)?
+						.Build();
+				}
 			}
 		}
 		else
@@ -226,8 +267,60 @@ partial class AudioPlayer : IAudioPlayer
 
 			player.SetAudioStreamType(streamType);
 		}
-			
-		player.Completion += OnPlaybackEnded;
+	}
+
+	void SetPreferredOutputDevice(AudioOutputDevice preferredDevice)
+	{
+		// Store the preference so it can be reapplied after Reset()
+		preferredOutputDevice = preferredDevice;
+
+		// setPreferredDevice is only available on API 28 and above
+		if (!OperatingSystem.IsAndroidVersionAtLeast(28))
+		{
+			return;
+		}
+
+		// If Default is specified, clear any preferred device
+		if (preferredDevice == AudioOutputDevice.Default)
+		{
+			player.SetPreferredDevice(null);
+			return;
+		}
+
+		try
+		{
+			if (audioManager is null)
+			{
+				System.Diagnostics.Trace.TraceWarning("AudioManager is not available.");
+				return;
+			}
+
+			// Get all output audio devices (API 23+)
+			var devices = audioManager.GetDevices(GetDevicesTargets.Outputs);
+
+			if (devices is null || devices.Length == 0)
+			{
+				System.Diagnostics.Trace.TraceWarning("No output audio devices found.");
+				return;
+			}
+
+			// Find the first device matching the preferred type
+			var targetDeviceType = (AudioDeviceType)preferredDevice;
+			var targetDevice = devices.FirstOrDefault(d => d.Type == targetDeviceType);
+
+			if (targetDevice is not null)
+			{
+				player.SetPreferredDevice(targetDevice);
+			}
+			else
+			{
+				System.Diagnostics.Trace.TraceWarning($"Requested audio output device type {targetDeviceType} not found.");
+			}
+		}
+		catch (Exception ex)
+		{
+			System.Diagnostics.Trace.TraceError($"Error setting preferred audio output device: {ex.Message}");
+		}
 	}
 
 	public void SetSource(Stream audioStream)
@@ -257,14 +350,27 @@ partial class AudioPlayer : IAudioPlayer
 
 		player.Reset();
 
+		// reapply audio attributes and preferred device (Reset clears all configuration)
+		ConfigureAudioAttributes();
 		PrepareAudioSource();
+		SetPreferredOutputDevice(preferredOutputDevice);
 	}
 
 	internal AudioPlayer(Stream audioStream, AudioPlayerOptions audioPlayerOptions)
 	{
 		player = new MediaPlayer();
-		player.Completion += OnPlaybackEnded;
+		this.audioPlayerOptions = audioPlayerOptions;
 
+		// AudioManager is needed for both audio focus management and preferred output device
+		audioManager = (Android.Media.AudioManager?)Android.App.Application.Context.GetSystemService(Android.Content.Context.AudioService);
+
+		if (audioPlayerOptions.ManageAudioFocus)
+		{
+			audioFocusChangeListener = new AudioFocusChangeListener(this);
+		}
+
+		ConfigureAudioAttributes();
+		player.Completion += OnPlaybackEnded;
 
 		if (OperatingSystem.IsAndroidVersionAtLeast(23))
 		{
@@ -289,20 +395,36 @@ partial class AudioPlayer : IAudioPlayer
 			file = cachePath;
 		}
 
-
 		PrepareAudioSource();
+
+		// Set preferred output device if specified (API 28+)
+		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDevice);
 	}
 
 
 	internal AudioPlayer(string fileName, AudioPlayerOptions audioPlayerOptions)
 	{
 		player = new MediaPlayer();
+		this.audioPlayerOptions = audioPlayerOptions;
+
+		// AudioManager is needed for both audio focus management and preferred output device
+		audioManager = (Android.Media.AudioManager?)Android.App.Application.Context.GetSystemService(Android.Content.Context.AudioService);
+
+		if (audioPlayerOptions.ManageAudioFocus)
+		{
+			audioFocusChangeListener = new AudioFocusChangeListener(this);
+		}
+
+		ConfigureAudioAttributes();
 		player.Completion += OnPlaybackEnded;
 		player.Error += OnError;
 
 		file = fileName;
 
 		PrepareAudioSource();
+
+		// Set preferred output device if specified (API 28+)
+		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDevice);
 	}
 
 	static void DeleteFile(string path)
@@ -335,6 +457,18 @@ partial class AudioPlayer : IAudioPlayer
 			stopwatch.Reset();
 		}
 
+		// Request audio focus before playing
+		if (!RequestAudioFocus())
+		{
+			System.Diagnostics.Trace.TraceWarning("Failed to request audio focus");
+			// Continue playing even if focus request fails for backward compatibility
+		}
+
+		PlayInternal();
+	}
+
+	void PlayInternal()
+	{
 		isPlaying = true;
 		player.Start();
 		stopwatch.Start();
@@ -348,6 +482,9 @@ partial class AudioPlayer : IAudioPlayer
 			player.Pause();
 		}
 
+		// Abandon audio focus when stopping
+		AbandonAudioFocus();
+
 		Seek(0);
 		
 		OnPlaybackEnded(player, EventArgs.Empty);
@@ -360,6 +497,14 @@ partial class AudioPlayer : IAudioPlayer
 			return;
 		}
 
+		PauseInternal();
+
+		// Abandon audio focus when pausing
+		AbandonAudioFocus();
+	}
+
+	void PauseInternal()
+	{
 		isPlaying = false;
 		player.Pause();
 		stopwatch.Stop();
@@ -410,6 +555,109 @@ partial class AudioPlayer : IAudioPlayer
 		OnError(e);
 	}
 
+	bool RequestAudioFocus()
+	{
+		// Check if audio focus management is enabled
+		if (audioPlayerOptions?.ManageAudioFocus != true || audioManager is null)
+		{
+			return false;
+		}
+
+		AudioFocusRequest result;
+
+		if (OperatingSystem.IsAndroidVersionAtLeast(26) && audioFocusRequest is not null)
+		{
+			result = audioManager.RequestAudioFocus(audioFocusRequest);
+		}
+		else
+		{
+			// For API < 26, use deprecated method
+#pragma warning disable CS0618 // Type or member is obsolete
+			result = audioManager.RequestAudioFocus(
+				audioFocusChangeListener,
+				Android.Media.Stream.Music,
+				AudioFocus.Gain);
+#pragma warning restore CS0618 // Type or member is obsolete
+		}
+
+		return result == AudioFocusRequest.Granted;
+	}
+
+	void AbandonAudioFocus()
+	{
+		// Check if audio focus management is enabled
+		if (audioPlayerOptions?.ManageAudioFocus != true || audioManager is null)
+		{
+			return;
+		}
+
+		if (OperatingSystem.IsAndroidVersionAtLeast(26) && audioFocusRequest is not null)
+		{
+			audioManager.AbandonAudioFocusRequest(audioFocusRequest);
+		}
+		else
+		{
+			// For API < 26, use deprecated method
+#pragma warning disable CS0618 // Type or member is obsolete
+			audioManager.AbandonAudioFocus(audioFocusChangeListener);
+#pragma warning restore CS0618 // Type or member is obsolete
+		}
+	}
+
+	void HandleAudioFocusChange(AudioFocus focusChange)
+	{
+		switch (focusChange)
+		{
+			case AudioFocus.Loss:
+				// Permanent loss of audio focus - stop playback
+				// Reset state before Stop() to prevent incorrect state in any callbacks
+				wasPlayingBeforeFocusLoss = false;
+				volumeBeforeDucking = 0;
+				if (IsPlaying)
+				{
+					Stop();
+				}
+				break;
+
+			case AudioFocus.LossTransient:
+				// Temporary loss of audio focus - pause playback
+				if (IsPlaying)
+				{
+					wasPlayingBeforeFocusLoss = true;
+					// Don't abandon audio focus here since we want to resume later
+					PauseInternal();
+				}
+				break;
+
+			case AudioFocus.LossTransientCanDuck:
+				// Temporary loss of audio focus but can duck (lower volume)
+				// Lower the volume but continue playing
+				if (IsPlaying)
+				{
+					volumeBeforeDucking = Volume;
+					Volume = volumeBeforeDucking * DuckingVolumeMultiplier;
+				}
+				break;
+
+			case AudioFocus.Gain:
+				// Regained audio focus
+				if (wasPlayingBeforeFocusLoss)
+				{
+					// Resume playback if it was paused due to transient loss
+					// Use PlayInternal() since we already have audio focus
+					PlayInternal();
+					wasPlayingBeforeFocusLoss = false;
+				}
+				// Restore volume if it was ducked
+				if (volumeBeforeDucking > 0)
+				{
+					Volume = volumeBeforeDucking;
+					volumeBeforeDucking = 0;
+				}
+				break;
+		}
+	}
+
 	protected virtual void Dispose(bool disposing)
 	{
 		if (isDisposed)
@@ -417,8 +665,11 @@ partial class AudioPlayer : IAudioPlayer
 			return;
 		}
 
+		isDisposed = true;
+
 		if (disposing)
 		{
+			AbandonAudioFocus();
 			player.Completion -= OnPlaybackEnded;
 			player.Error -= OnError;
 			player.Reset();
@@ -427,8 +678,25 @@ partial class AudioPlayer : IAudioPlayer
 			DeleteFile(cachePath);
 			cachePath = string.Empty;
 			stream?.Dispose();
+			audioFocusRequest?.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// Listens for audio focus changes from the Android system and delegates handling to the parent AudioPlayer.
+	/// </summary>
+	class AudioFocusChangeListener : Java.Lang.Object, Android.Media.AudioManager.IOnAudioFocusChangeListener
+	{
+		readonly AudioPlayer audioPlayer;
+
+		public AudioFocusChangeListener(AudioPlayer player)
+		{
+			audioPlayer = player;
 		}
 
-		isDisposed = true;
+		public void OnAudioFocusChange(AudioFocus focusChange)
+		{
+			audioPlayer.HandleAudioFocusChange(focusChange);
+		}
 	}
 }

@@ -11,6 +11,18 @@ partial class AudioPlayer : IAudioPlayer
 	AVAudioPlayer player;
 	readonly AudioPlayerOptions audioPlayerOptions;
 	bool isDisposed;
+	// Monotonic tokens invalidate deferred callbacks; these are versions, not reference counts.
+	int playerGeneration;
+	int playbackGeneration;
+	EventHandler<AVStatusEventArgs>? finishedPlayingHandler;
+	NSObject? interruptionObserver;
+	bool wasPlayingBeforeInterruption = false;
+	bool hasSetPortOverride;
+
+	// Ref-count for session-wide Speaker override so disposing one player
+	// doesn't clear the override while another player still needs it.
+	static int speakerOverrideRefCount;
+	static readonly object portOverrideLock = new();
 
 	/// <summary>
 	/// Gets the current position of audio playback in seconds.
@@ -129,10 +141,16 @@ partial class AudioPlayer : IAudioPlayer
 	{
 		if (player is not null)
 		{
-			player.FinishedPlaying -= OnPlayerFinishedPlaying;
+			Interlocked.Increment(ref playerGeneration);
+			if (finishedPlayingHandler is not null)
+			{
+				player.FinishedPlaying -= finishedPlayingHandler;
+			}
 			player.DecoderError -= OnPlayerError;
+			UnregisterFromAudioInterruptions();
 			ActiveSessionHelper.FinishSession(audioPlayerOptions);
-			Stop();
+			player.Stop();
+			player.CurrentTime = 0;
 			player.Dispose();
 		}
 
@@ -141,7 +159,29 @@ partial class AudioPlayer : IAudioPlayer
 		player = AVAudioPlayer.FromData(data)
 				 ?? throw new FailedToLoadAudioException("Unable to create AVAudioPlayer from data.");
 
+		// Release previous port override claim only after new player is ready
+		var hadOverride = hasSetPortOverride;
+		hasSetPortOverride = false;
+
 		PreparePlayer();
+
+		// Release the old claim — PreparePlayer established a new one if it succeeded
+		if (hadOverride)
+		{
+			lock (portOverrideLock)
+			{
+				speakerOverrideRefCount--;
+				if (speakerOverrideRefCount <= 0 && !hasSetPortOverride)
+				{
+					speakerOverrideRefCount = 0;
+					try
+					{
+						AVAudioSession.SharedInstance().OverrideOutputAudioPort(AVAudioSessionPortOverride.None, out _);
+					}
+					catch { }
+				}
+			}
+		}
 	}
 
 	internal AudioPlayer(Stream audioStream, AudioPlayerOptions audioPlayerOptions)
@@ -177,17 +217,45 @@ partial class AudioPlayer : IAudioPlayer
 			return;
 		}
 
+		isDisposed = true;
+		Interlocked.Increment(ref playerGeneration);
+
 		if (disposing)
 		{
+			// If this player set the port override, decrement ref count
+			// and only clear the override when no other player needs it
+			if (hasSetPortOverride)
+			{
+				lock (portOverrideLock)
+				{
+					speakerOverrideRefCount--;
+					if (speakerOverrideRefCount <= 0)
+					{
+						speakerOverrideRefCount = 0;
+						try
+						{
+							AVAudioSession.SharedInstance().OverrideOutputAudioPort(AVAudioSessionPortOverride.None, out _);
+						}
+						catch
+						{
+							// Best effort cleanup
+						}
+					}
+				}
+			}
+
+			UnregisterFromAudioInterruptions();
 			ActiveSessionHelper.FinishSession(audioPlayerOptions);
 
-			Stop();
-
-			player.FinishedPlaying -= OnPlayerFinishedPlaying;
+			if (finishedPlayingHandler is not null)
+			{
+				player.FinishedPlaying -= finishedPlayingHandler;
+			}
+			player.DecoderError -= OnPlayerError;
+			player.Stop();
+			player.CurrentTime = 0;
 			player.Dispose();
 		}
-
-		isDisposed = true;
 	}
 
 	/// <summary>
@@ -200,6 +268,8 @@ partial class AudioPlayer : IAudioPlayer
 	/// </summary>
 	public void Play()
 	{
+		Interlocked.Increment(ref playbackGeneration);
+
 		if (player.Playing)
 		{
 			player.Pause();
@@ -210,6 +280,7 @@ partial class AudioPlayer : IAudioPlayer
 			player.CurrentTime = 0;
 		}
 
+		SubscribeToFinishedPlaying();
 		player.Play();
 	}
 
@@ -224,6 +295,7 @@ partial class AudioPlayer : IAudioPlayer
 	/// </summary>
 	public void Stop()
 	{
+		Interlocked.Increment(ref playbackGeneration);
 		player.Stop();
 		Seek(0);
 		PlaybackEnded?.Invoke(this, EventArgs.Empty);
@@ -233,8 +305,15 @@ partial class AudioPlayer : IAudioPlayer
 	{
 		ActiveSessionHelper.InitializeSession(audioPlayerOptions);
 
-		player.FinishedPlaying += OnPlayerFinishedPlaying;
+		// Set preferred output port if specified
+		SetPreferredOutputPort(audioPlayerOptions.PreferredOutputPort);
+
+		Interlocked.Increment(ref playerGeneration);
+		SubscribeToFinishedPlaying();
 		player.DecoderError += OnPlayerError;
+
+		// Subscribe to audio session interruptions
+		RegisterForAudioInterruptions();
 
 		player.EnableRate = true;
 		player.PrepareToPlay();
@@ -242,13 +321,180 @@ partial class AudioPlayer : IAudioPlayer
 		return true;
 	}
 
+	void SubscribeToFinishedPlaying()
+	{
+		if (finishedPlayingHandler is not null)
+		{
+			player.FinishedPlaying -= finishedPlayingHandler;
+		}
+
+		var preparedPlayer = player;
+		var generation = Volatile.Read(ref playerGeneration);
+		var preparedPlaybackGeneration = Volatile.Read(ref playbackGeneration);
+		finishedPlayingHandler = (_, e) =>
+			OnPlayerFinishedPlaying(preparedPlayer, generation, preparedPlaybackGeneration, e);
+		player.FinishedPlaying += finishedPlayingHandler;
+	}
+
+	void SetPreferredOutputPort(AudioOutputPort preferredPort)
+	{
+		// Don't call OverrideOutputAudioPort for Default — it would undo
+		// another player's Speaker override since this is session-wide.
+		if (preferredPort == AudioOutputPort.Default)
+		{
+			return;
+		}
+
+		try
+		{
+			var audioSession = AVAudioSession.SharedInstance();
+
+			// Speaker override requires PlayAndRecord category to take effect.
+			// If the session is currently using Playback, upgrade it.
+			if (audioSession.Category == AVAudioSession.CategoryPlayback)
+			{
+				var catError = audioSession.SetCategory(
+					AVAudioSessionCategory.PlayAndRecord,
+					audioPlayerOptions.Mode,
+					audioPlayerOptions.CategoryOptions | AVAudioSessionCategoryOptions.DefaultToSpeaker);
+
+				if (catError is not null)
+				{
+					System.Diagnostics.Trace.TraceWarning($"Failed to set PlayAndRecord category for speaker override: {catError.LocalizedDescription}");
+				}
+			}
+
+			var portOverride = (AVAudioSessionPortOverride)preferredPort;
+
+			// Increment before the call so concurrent Dispose sees a non-zero count
+			lock (portOverrideLock)
+			{
+				speakerOverrideRefCount++;
+			}
+
+			var success = audioSession.OverrideOutputAudioPort(portOverride, out NSError? nsError);
+
+			if (!success)
+			{
+				// Roll back the increment on failure
+				lock (portOverrideLock)
+				{
+					speakerOverrideRefCount--;
+				}
+				System.Diagnostics.Trace.TraceWarning($"Failed to set preferred output port: {nsError?.LocalizedDescription ?? "Unknown error"}");
+			}
+			else
+			{
+				hasSetPortOverride = true;
+			}
+		}
+		catch (Exception ex)
+		{
+			// Roll back on exception
+			lock (portOverrideLock)
+			{
+				speakerOverrideRefCount--;
+			}
+			System.Diagnostics.Trace.TraceError($"Error setting preferred audio output port: {ex.Message}");
+		}
+	}
+
+	void RegisterForAudioInterruptions()
+	{
+		// Only register if interruption handling is enabled
+		if (audioPlayerOptions.HandleAudioInterruptions)
+		{
+			// Register for AVAudioSession interruption notifications
+			interruptionObserver = NSNotificationCenter.DefaultCenter.AddObserver(
+				AVAudioSession.InterruptionNotification,
+				HandleAudioSessionInterruption);
+		}
+	}
+
+	void UnregisterFromAudioInterruptions()
+	{
+		if (interruptionObserver is not null)
+		{
+			NSNotificationCenter.DefaultCenter.RemoveObserver(interruptionObserver);
+			interruptionObserver = null;
+		}
+	}
+
+	void HandleAudioSessionInterruption(NSNotification notification)
+	{
+		var interruptionType = GetInterruptionType(notification);
+
+		if (interruptionType == AVAudioSessionInterruptionType.Began)
+		{
+			// Audio session was interrupted (phone call, alarm, etc.)
+			if (player.Playing)
+			{
+				wasPlayingBeforeInterruption = true;
+				player.Pause();
+			}
+		}
+		else if (interruptionType == AVAudioSessionInterruptionType.Ended)
+		{
+			// Audio session interruption ended
+			var interruptionOptions = GetInterruptionOptions(notification);
+
+			// Check if we should resume playback
+			if (interruptionOptions.HasFlag(AVAudioSessionInterruptionOptions.ShouldResume) && wasPlayingBeforeInterruption)
+			{
+				wasPlayingBeforeInterruption = false;
+				Play();
+			}
+		}
+	}
+
+	/// <summary>
+	/// Retrieves the interruption type from an AVAudioSession interruption notification.
+	/// </summary>
+	/// <param name="notification">The notification containing interruption information.</param>
+	/// <returns>The interruption type, or Began if it cannot be determined (safer default).</returns>
+	AVAudioSessionInterruptionType GetInterruptionType(NSNotification notification)
+	{
+		var typeValue = notification.UserInfo?["AVAudioSessionInterruptionTypeKey"] as NSNumber;
+		// Default to Began if type cannot be determined - safer to assume interruption started
+		return typeValue != null ? (AVAudioSessionInterruptionType)(int)typeValue : AVAudioSessionInterruptionType.Began;
+	}
+
+	/// <summary>
+	/// Retrieves the interruption options from an AVAudioSession interruption notification.
+	/// </summary>
+	/// <param name="notification">The notification containing interruption information.</param>
+	/// <returns>The interruption options, or 0 if none are specified.</returns>
+	AVAudioSessionInterruptionOptions GetInterruptionOptions(NSNotification notification)
+	{
+		var optionsValue = notification.UserInfo?["AVAudioSessionInterruptionOptionKey"] as NSNumber;
+		return optionsValue != null ? (AVAudioSessionInterruptionOptions)(int)optionsValue : 0;
+	}
+
 	void OnPlayerError(object? sender, AVErrorEventArgs e)
 	{
 		OnError(e);
 	}
 
-	void OnPlayerFinishedPlaying(object? sender, AVStatusEventArgs e)
+	void OnPlayerFinishedPlaying(
+		AVAudioPlayer finishedPlayer,
+		int generation,
+		int completedPlaybackGeneration,
+		AVStatusEventArgs e)
 	{
-		PlaybackEnded?.Invoke(this, e);
+		if (finishedPlayer.Playing)
+		{
+			return;
+		}
+
+		NSRunLoop.Main.BeginInvokeOnMainThread(() =>
+		{
+			if (!isDisposed &&
+				generation == Volatile.Read(ref playerGeneration) &&
+				completedPlaybackGeneration == Volatile.Read(ref playbackGeneration) &&
+				ReferenceEquals(player, finishedPlayer))
+			{
+				PlaybackEnded?.Invoke(this, e);
+			}
+		});
 	}
 }
