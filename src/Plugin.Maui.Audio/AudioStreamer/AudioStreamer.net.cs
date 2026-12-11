@@ -8,43 +8,36 @@ public partial class AudioStreamer : IAudioStreamer
 	/// <summary>
 	/// Gets whether the device is capable of streaming audio.
 	/// </summary>
-	public bool CanStreamAudio => throw new PlatformNotSupportedException();
+	public bool CanStreamAudio => false;
 
 	/// <summary>
 	/// Gets whether the streamer is currently streaming audio.
 	/// </summary>
-	public bool IsStreaming => throw new PlatformNotSupportedException();
+	public bool IsStreaming => false;
 
 	/// <summary>
 	/// Gets the audio streaming options.
 	/// </summary>
-	public AudioStreamOptions Options => throw new PlatformNotSupportedException();
+	public AudioStreamOptions Options { get; } = AudioManager.Current.DefaultStreamerOptions;
 
 	/// <summary>
 	/// Captured linear PCM audio (raw WAV audio)
 	/// </summary>
 	public event EventHandler<AudioStreamEventArgs>? OnAudioCaptured
 	{
-		add 
-		{
-			throw new PlatformNotSupportedException();
-		}
-
-		remove
-		{
-			throw new PlatformNotSupportedException();
-		}
+		add { }
+		remove { }
 	}
 
 	/// <summary>
 	/// Start streaming audio to <see cref="OnAudioCaptured"/>.
 	/// </summary>
 	/// <returns>A task representing the asynchronous operation.</returns>
-	public Task StartAsync() => throw new PlatformNotSupportedException();
+	public Task StartAsync() => Task.CompletedTask;
 
 	/// <summary>
 	/// Stop streaming.
 	/// </summary>
 	/// <returns>A task representing the asynchronous operation.</returns>
-	public Task StopAsync() => throw new PlatformNotSupportedException();
+	public Task StopAsync() => Task.CompletedTask;
 }

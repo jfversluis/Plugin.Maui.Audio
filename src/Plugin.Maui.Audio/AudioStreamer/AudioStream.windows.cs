@@ -22,9 +22,9 @@ partial class AudioStream : IDisposable
 	int bufferPosition;
 	byte[]? audioBytes;
 
-	public event EventHandler<byte[]> OnBroadcast;
-	public event EventHandler<bool> OnActiveChanged;
-	public event EventHandler<Exception> OnException;
+	public event EventHandler<byte[]>? OnBroadcast;
+	public event EventHandler<bool>? OnActiveChanged;
+	public event EventHandler<Exception>? OnException;
 
 	public bool Active { get; private set; }
 

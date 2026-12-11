@@ -150,14 +150,7 @@ partial class AudioRecorder : IAudioRecorder
 			// Create MediaRecorder
 			if (OperatingSystem.IsAndroidVersionAtLeast(31))
 			{
-				if (Platform.CurrentActivity?.ApplicationContext is null)
-				{
-					throw new FailedToStartRecordingException("Android ApplicationContext is null");
-				}
-
-				//needs context, obsoleted without context https://stackoverflow.com/questions/73598179/deprecated-mediarecorder-new-mediarecorder#73598440
-				mediaRecorder =
-					new MediaRecorder(Platform.CurrentActivity.ApplicationContext);
+				mediaRecorder = new MediaRecorder(Android.App.Application.Context);
 			}
 			else
 			{
