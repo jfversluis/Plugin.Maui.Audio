@@ -6,6 +6,10 @@
 
 * Available on NuGet: <http://www.nuget.org/packages/Plugin.Maui.Audio> [![NuGet](https://img.shields.io/nuget/v/Plugin.Maui.Audio.svg?label=NuGet)](https://www.nuget.org/packages/Plugin.Maui.Audio/)
 
+### Trimming and Native AOT
+
+The plugin declares trimming and Native AOT compatibility with `IsAotCompatible`, enabling compatibility analyzers when building the library. Your application's target platform and .NET MAUI version determine whether Native AOT publishing is supported; this setting does not enable Native AOT in consuming applications.
+
 ## API Usage
 
 `Plugin.Maui.Audio` provides the `AudioManager` class that allows for the creation of [`AudioPlayers`](docs/audio-player.md) and [`AudioRecorders`](docs/audio-recorder.md) and [`AudioStreamers`](docs/audio-streamer.md). The `AudioManager` can be used with or without dependency injection.
