@@ -23,23 +23,21 @@ public partial class AudioStreamer : IAudioStreamer
 	/// <summary>
 	/// Captured linear PCM audio (raw WAV audio)
 	/// </summary>
-	public event EventHandler<AudioStreamEventArgs>? OnAudioCaptured;
+	public event EventHandler<AudioStreamEventArgs>? OnAudioCaptured
+	{
+		add { }
+		remove { }
+	}
 
 	/// <summary>
 	/// Start streaming audio to <see cref="OnAudioCaptured"/>.
 	/// </summary>
 	/// <returns>A task representing the asynchronous operation.</returns>
-	public Task StartAsync()
-	{
-		return Task.CompletedTask;
-	}
+	public Task StartAsync() => Task.CompletedTask;
 
 	/// <summary>
 	/// Stop streaming.
 	/// </summary>
 	/// <returns>A task representing the asynchronous operation.</returns>
-	public Task StopAsync()
-	{
-		return Task.CompletedTask;
-	}
+	public Task StopAsync() => Task.CompletedTask;
 }
