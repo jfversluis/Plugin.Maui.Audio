@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+			 xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+			 xmlns:audio="clr-namespace:Plugin.Maui.Audio;assembly=Plugin.Maui.Audio"
+			 xmlns:viewmodels="clr-namespace:Plugin.Maui.Audio.Sample.ViewModels"
+			 x:Class="Plugin.Maui.Audio.Sample.Pages.PlayAudioBehaviorPage"
+			 Title="Play Audio Behavior"
+			 x:DataType="viewmodels:PlayAudioBehaviorPageViewModel">
+
+	<VerticalStackLayout Padding="20" Spacing="16">
+
+		<Label Text="Current file:" FontAttributes="Bold" />
+		<Label Text="{Binding AudioFile}" AutomationId="CurrentFileLabel" />
+
+		<HorizontalStackLayout Spacing="10">
+			<Button Text="ukelele.mp3"
+					AutomationId="SelectUkeleleButton"
+					Command="{Binding SelectFileCommand}"
+					CommandParameter="ukelele.mp3" />
+			<Button Text="beep.wav"
+					AutomationId="SelectBeepButton"
+					Command="{Binding SelectFileCommand}"
+					CommandParameter="beep.wav" />
+			<Button Text="missing.mp3"
+					AutomationId="SelectMissingButton"
+					Command="{Binding SelectFileCommand}"
+					CommandParameter="missing.mp3" />
+		</HorizontalStackLayout>
+
+		<Border Padding="20" StrokeShape="RoundRectangle 8" AutomationId="TapToPlayBorder">
+			<Border.Behaviors>
+				<audio:PlayAudioBehavior AudioFile="{Binding AudioFile}"
+										 PlaybackFailed="OnPlaybackFailed" />
+			</Border.Behaviors>
+			<Label Text="Tap here to play the current file" HorizontalOptions="Center" />
+		</Border>
+
+		<Button Text="Play current file (Button)" AutomationId="PlayCurrentFileButton">
+			<Button.Behaviors>
+				<audio:PlayAudioBehavior AudioFile="{Binding AudioFile}"
+										 PlaybackFailed="OnPlaybackFailed" />
+			</Button.Behaviors>
+		</Button>
+
+		<Label Text="{Binding Status}" AutomationId="StatusLabel" />
+
+	</VerticalStackLayout>
+</ContentPage>

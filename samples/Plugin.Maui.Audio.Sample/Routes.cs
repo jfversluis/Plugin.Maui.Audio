@@ -12,6 +12,11 @@ public static class Routes
 		public const string RouteName = "audio-streamer";
 	}
 
+	public static class PlayAudioBehavior
+	{
+		public const string RouteName = "play-audio-behavior";
+	}
+
 	public static class MusicPlayer
 	{
 		public const string RouteName = "music-player";

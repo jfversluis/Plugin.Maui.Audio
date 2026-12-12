@@ -115,6 +115,8 @@ partial class AudioPlayer : IAudioPlayer
 			throw new FailedToLoadAudioException($"Failed to create {nameof(MediaPlayer)} instance. Reason unknown.");
 		}
 
+		player.MediaFailed += OnError;
+
 		if (audioStream is System.IO.MemoryStream memoryStream)
 		{
 			var winStream = ConvertToRandomAccessStream(memoryStream);

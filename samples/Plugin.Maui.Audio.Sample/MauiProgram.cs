@@ -52,6 +52,7 @@ public static class MauiProgram
 
 		RegisterPageRoute<AudioRecorderPage, AudioRecorderPageViewModel>(Routes.AudioRecorder.RouteName, builder.Services);
 		RegisterPageRoute<AudioStreamerPage, AudioStreamerPageViewModel>(Routes.AudioStreamer.RouteName, builder.Services);
+		RegisterPageRoute<PlayAudioBehaviorPage, PlayAudioBehaviorPageViewModel>(Routes.PlayAudioBehavior.RouteName, builder.Services);
 		RegisterPageRoute<MusicPlayerPage, MusicPlayerPageViewModel>(Routes.MusicPlayer.RouteName, builder.Services);
 
 		return builder.Build();

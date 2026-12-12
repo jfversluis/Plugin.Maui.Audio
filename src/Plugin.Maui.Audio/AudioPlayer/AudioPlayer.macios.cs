@@ -114,6 +114,11 @@ partial class AudioPlayer : IAudioPlayer
 
 	static NSData? emptySource;
 
+	/// <summary>
+	/// Gets whether disposing this player deactivates the shared audio session.
+	/// </summary>
+	internal bool EndsSessionOnDispose => audioPlayerOptions.SessionLifetime is not SessionLifetime.KeepSessionAlive;
+
 	internal AudioPlayer(AudioPlayerOptions audioPlayerOptions)
 	{
 		if (emptySource is null)
@@ -281,7 +286,11 @@ partial class AudioPlayer : IAudioPlayer
 		}
 
 		SubscribeToFinishedPlaying();
-		player.Play();
+		if (!player.Play())
+		{
+			// AVAudioPlayer reports a failed start only through its return value.
+			OnError(EventArgs.Empty);
+		}
 	}
 
 	/// <summary>
