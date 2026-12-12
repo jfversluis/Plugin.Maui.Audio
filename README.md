@@ -66,6 +66,8 @@ public class AudioPlayerViewModel
 }
 ```
 
+For an audio file your app can read by absolute path (for example, a recording in `FileSystem.AppDataDirectory`), use `await audioManager.CreatePlayerFromFileAsync(filePath)`. On Windows, `CreatePlayer(fileName)` still looks in the packaged `Assets` folder. See [playing a local file](docs/audio-player.md#play-a-local-file).
+
 Now that you know how to use the `AudioManager` class, please refer to the following sections:
 
 * [Audio playback](docs/audio-player.md)

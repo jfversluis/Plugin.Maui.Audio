@@ -43,6 +43,19 @@ public interface IAudioManager
 	/// <returns>A new <see cref="IAudioPlayer"/> with the supplied <paramref name="fileName"/> ready to play.</returns>
 	IAudioPlayer CreatePlayer(string fileName, AudioPlayerOptions? options = default);
 
+	/// <summary>
+	/// Creates a new <see cref="IAudioPlayer"/> for an audio file at an absolute local path.
+	/// </summary>
+	/// <param name="filePath">The fully qualified path to a local audio file the app has permission to read.</param>
+	/// <param name="options">Options to configure the audio player behavior, or null to use the default options.</param>
+	/// <returns>A task that returns a new <see cref="IAudioPlayer"/> for the file.</returns>
+	/// <exception cref="ArgumentNullException"><paramref name="filePath"/> is null.</exception>
+	/// <exception cref="ArgumentException"><paramref name="filePath"/> is empty, whitespace, or not fully qualified.</exception>
+	/// <exception cref="FailedToLoadAudioException">The audio could not be loaded.</exception>
+	/// <exception cref="NotSupportedException">This audio manager or platform does not support playback from a file path.</exception>
+	Task<IAudioPlayer> CreatePlayerFromFileAsync(string filePath, AudioPlayerOptions? options = default)
+		=> Task.FromException<IAudioPlayer>(new NotSupportedException("This audio manager does not support playback from a file path."));
+
 	/// <summary>Creates a new AsyncAudioPlayer with the supplied audioStream ready to play audio using async/await.</summary>
 	/// <param name="audioStream">The Stream containing the audio to play.</param>
 	/// <param name="options">Options to configure the audio player behavior, or null to use the default options.</param>

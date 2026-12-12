@@ -18,7 +18,7 @@ public class AudioRecorderPageViewModel : BaseViewModel
 	readonly IAudioManager audioManager;
 	readonly IDispatcher dispatcher;
 	IAudioRecorder audioRecorder;
-	AsyncAudioPlayer audioPlayer;
+	CancellationTokenSource playbackCancellation;
 	IAudioSource audioSource = null;
 	readonly Stopwatch recordingStopwatch = new Stopwatch();
 	bool isPlaying;
@@ -65,7 +65,7 @@ public class AudioRecorderPageViewModel : BaseViewModel
 	{
 		StartCommand = new Command(Start, () => !IsRecording);
 		StopCommand = new Command(Stop, () => IsRecording);
-		PlayCommand = new Command(PlayAudio, () => !IsPlaying);
+		PlayCommand = new Command(PlayAudio, () => !IsPlaying && audioSource is FileAudioSource);
 		StopPlayCommand = new Command(StopPlay, () => IsPlaying);
 
 		this.audioManager = audioManager;
@@ -239,21 +239,83 @@ public class AudioRecorderPageViewModel : BaseViewModel
 
 	async void PlayAudio()
 	{
-		if (audioSource is not null)
+		if (audioSource is FileAudioSource recording)
 		{
-			audioPlayer = this.audioManager.CreateAsyncPlayer(((FileAudioSource)audioSource).GetAudioStream());
-
+			using var cancellation = new CancellationTokenSource();
+			playbackCancellation = cancellation;
 			IsPlaying = true;
+			string errorMessage = null;
 
-			await audioPlayer.PlayAsync(CancellationToken.None);
+			try
+			{
+				using var audioPlayer = await audioManager.CreatePlayerFromFileAsync(recording.GetFilePath());
+				await PlayToCompletionAsync(audioPlayer, cancellation.Token);
+			}
+			catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+			{
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FailedToLoadAudioException)
+			{
+				errorMessage = ex.Message;
+			}
+#if ANDROID
+			catch (Java.IO.IOException ex)
+			{
+				errorMessage = ex.Message;
+			}
+#endif
+			finally
+			{
+				playbackCancellation = null;
+				IsPlaying = false;
+			}
 
-			IsPlaying = false;
+			if (errorMessage is not null && !cancellation.IsCancellationRequested)
+			{
+				await AppShell.Current.DisplayAlertAsync("Playback failed", errorMessage, "OK");
+			}
+		}
+	}
+
+	static async Task PlayToCompletionAsync(IAudioPlayer audioPlayer, CancellationToken cancellationToken)
+	{
+		var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		void OnPlaybackEnded(object sender, EventArgs args) => completion.TrySetResult();
+		void OnPlaybackError(object sender, EventArgs args)
+		{
+			var message = "The recording could not be played.";
+#if WINDOWS
+			if (args is MediaPlayerFailedEventArgsWrapper failure && !string.IsNullOrEmpty(failure.Error.ErrorMessage))
+			{
+				message = failure.Error.ErrorMessage;
+			}
+#endif
+			completion.TrySetException(new FailedToLoadAudioException(message));
+		}
+
+		audioPlayer.PlaybackEnded += OnPlaybackEnded;
+		audioPlayer.Error += OnPlaybackError;
+		try
+		{
+			using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
+			if (!completion.Task.IsCompleted)
+			{
+				audioPlayer.Play();
+			}
+
+			await completion.Task;
+		}
+		finally
+		{
+			audioPlayer.PlaybackEnded -= OnPlaybackEnded;
+			audioPlayer.Error -= OnPlaybackError;
 		}
 	}
 
 	void StopPlay()
 	{
-		audioPlayer.Stop();
+		playbackCancellation?.Cancel();
 	}
 
 	async void Start()
@@ -341,6 +403,7 @@ public class AudioRecorderPageViewModel : BaseViewModel
 		NotifyPropertyChanged(nameof(IsRecording));
 		StartCommand.ChangeCanExecute();
 		StopCommand.ChangeCanExecute();
+		PlayCommand.ChangeCanExecute();
 	}
 
 	void UpdateRecordingTime()
@@ -362,6 +425,6 @@ public class AudioRecorderPageViewModel : BaseViewModel
 
 	internal void OnNavigatedFrom()
 	{
-		audioPlayer?.Dispose();
+		StopPlay();
 	}
 }

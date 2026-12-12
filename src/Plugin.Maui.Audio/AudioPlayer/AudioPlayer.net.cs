@@ -25,6 +25,9 @@ partial class AudioPlayer : IAudioPlayer
 	/// <param name="audioPlayerOptions">Options to configure the audio player behavior.</param>
 	public AudioPlayer(string fileName, AudioPlayerOptions audioPlayerOptions) { }
 
+	internal static Task<IAudioPlayer> CreateFromFileAsync(string filePath, AudioPlayerOptions options)
+		=> Task.FromException<IAudioPlayer>(new PlatformNotSupportedException("Playback from a file path is not supported on this platform."));
+
 	/// <summary>
 	/// Sets the audio source to the specified stream.
 	/// </summary>

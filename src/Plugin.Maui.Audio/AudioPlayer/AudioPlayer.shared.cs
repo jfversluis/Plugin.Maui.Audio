@@ -2,6 +2,11 @@
 
 public partial class AudioPlayer : IAudioPlayer
 {
+#if ANDROID || IOS || MACCATALYST
+	internal static Task<IAudioPlayer> CreateFromFileAsync(string filePath, AudioPlayerOptions options)
+		=> Task.FromResult<IAudioPlayer>(new AudioPlayer(filePath, options));
+#endif
+
 #pragma warning disable CS0067
 
 	/// <summary>

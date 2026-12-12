@@ -1,5 +1,6 @@
 ﻿using Windows.Media.Core;
 using Windows.Media.Playback;
+using Windows.Storage;
 using static Microsoft.Maui.ApplicationModel.Permissions;
 
 namespace Plugin.Maui.Audio;
@@ -9,6 +10,7 @@ partial class AudioPlayer : IAudioPlayer
 	bool isDisposed = false;
 	readonly MediaPlayer player;
 	AudioPlayerOptions? audioPlayerOptions;
+	MediaSource? fileSource;
 
 	public double CurrentPosition => player.PlaybackSession.Position.TotalSeconds;
 
@@ -68,8 +70,14 @@ partial class AudioPlayer : IAudioPlayer
 	}
 
 	public AudioPlayer(AudioPlayerOptions audioPlayerOptions)
+		: this(CreatePlayer(), audioPlayerOptions)
 	{
-		player = CreatePlayer();
+		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDeviceName);
+	}
+
+	AudioPlayer(MediaPlayer player, AudioPlayerOptions audioPlayerOptions)
+	{
+		this.player = player;
 		this.audioPlayerOptions = audioPlayerOptions;
 
 		if (player is null)
@@ -80,8 +88,6 @@ partial class AudioPlayer : IAudioPlayer
 		player.MediaFailed += OnError;
 		player.MediaEnded += OnPlaybackEnded;
 		Speed = 1.0;
-
-		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDeviceName);
 	}
 
 	void OnError(MediaPlayer sender, MediaPlayerFailedEventArgs e)
@@ -100,6 +106,9 @@ partial class AudioPlayer : IAudioPlayer
 		{
 			player.Source = MediaSource.CreateFromStream(audioStream?.AsRandomAccessStream(), string.Empty);
 		}
+
+		fileSource?.Dispose();
+		fileSource = null;
 
 		// Reapply preferred output device after source change for consistency
 		SetPreferredOutputDevice(audioPlayerOptions?.PreferredOutputDeviceName);
@@ -149,6 +158,47 @@ partial class AudioPlayer : IAudioPlayer
 		Speed = 1.0;
 
 		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDeviceName);
+	}
+
+	internal static async Task<IAudioPlayer> CreateFromFileAsync(string filePath, AudioPlayerOptions options)
+	{
+		var file = await StorageFile.GetFileFromPathAsync(filePath).AsTask().ConfigureAwait(false);
+		var audioPlayer = new AudioPlayer(CreatePlayer(), options);
+
+		try
+		{
+			await audioPlayer.SetPreferredOutputDeviceAsync(options.PreferredOutputDeviceName).ConfigureAwait(false);
+			audioPlayer.fileSource = MediaSource.CreateFromStorageFile(file);
+			await audioPlayer.OpenSourceAsync(audioPlayer.fileSource).ConfigureAwait(false);
+			return audioPlayer;
+		}
+		catch
+		{
+			audioPlayer.Dispose();
+			throw;
+		}
+	}
+
+	async Task OpenSourceAsync(MediaSource source)
+	{
+		var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+		void OnOpened(MediaPlayer sender, object args) => opened.TrySetResult();
+		void OnOpenFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) =>
+			opened.TrySetException(new FailedToLoadAudioException($"Could not open the audio file: {args.ErrorMessage}"));
+
+		player.MediaOpened += OnOpened;
+		player.MediaFailed += OnOpenFailed;
+		try
+		{
+			player.Source = source;
+			await opened.Task.ConfigureAwait(false);
+		}
+		finally
+		{
+			player.MediaOpened -= OnOpened;
+			player.MediaFailed -= OnOpenFailed;
+		}
 	}
 
 	void OnPlaybackEnded(MediaPlayer sender, object args)
@@ -229,12 +279,15 @@ partial class AudioPlayer : IAudioPlayer
 		player.AudioBalance = Math.Clamp(balance, -1, 1);
 	}
 
-	MediaPlayer CreatePlayer()
+	static MediaPlayer CreatePlayer()
 	{
 		return new MediaPlayer() { AutoPlay = false, IsLoopingEnabled = false };
 	}
 
 	void SetPreferredOutputDevice(string? preferredDeviceName)
+		=> SetPreferredOutputDeviceAsync(preferredDeviceName).GetAwaiter().GetResult();
+
+	async Task SetPreferredOutputDeviceAsync(string? preferredDeviceName)
 	{
 		if (string.IsNullOrWhiteSpace(preferredDeviceName))
 		{
@@ -243,11 +296,10 @@ partial class AudioPlayer : IAudioPlayer
 
 		try
 		{
-			var devices = Windows.Devices.Enumeration.DeviceInformation
+			var devices = await Windows.Devices.Enumeration.DeviceInformation
 				.FindAllAsync(Windows.Media.Devices.MediaDevice.GetAudioRenderSelector())
 				.AsTask()
-				.GetAwaiter()
-				.GetResult();
+				.ConfigureAwait(false);
 
 			var targetDevice = devices.FirstOrDefault(d =>
 				d.Name.Contains(preferredDeviceName, StringComparison.OrdinalIgnoreCase));
@@ -278,10 +330,23 @@ partial class AudioPlayer : IAudioPlayer
 
 		if (disposing)
 		{
+			using var source = fileSource;
+			fileSource = null;
+
 			player.MediaFailed -= OnError;
 			player.MediaEnded -= OnPlaybackEnded;
-			Stop(false);
-			player.Dispose();
+
+			try
+			{
+				if (player.PlaybackSession.CanPause)
+				{
+					Stop(false);
+				}
+			}
+			finally
+			{
+				player.Dispose();
+			}
 		}
 	}
 }
