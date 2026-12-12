@@ -37,6 +37,11 @@
 			        HorizontalOptions="End"
 			        Margin="10"
 			        Command="{Binding AddStreamerCommand}" />
+			<Button Text="Tap to Play"
+			        HorizontalOptions="End"
+			        Margin="10"
+			        AutomationId="OpenPlayAudioBehaviorButton"
+			        Command="{Binding OpenPlayAudioBehaviorCommand}" />
 		</HorizontalStackLayout>
 
 

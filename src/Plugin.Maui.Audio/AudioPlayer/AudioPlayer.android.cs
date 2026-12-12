@@ -15,6 +15,9 @@ partial class AudioPlayer : IAudioPlayer
 	byte[]? audioBytes;
 	MemoryStream? stream;
 	bool isDisposed = false;
+	readonly bool completeOnError;
+	bool hasErrored;
+	int sourceVersion;
 	AudioStopwatch stopwatch = new(TimeSpan.Zero, 1.0);
 	Android.Media.AudioManager? audioManager;
 	AudioFocusRequestClass? audioFocusRequest;
@@ -192,6 +195,9 @@ partial class AudioPlayer : IAudioPlayer
 		}
 
 		player.Prepare();
+
+		// Every caller resets the native player first, so a successful prepare leaves the Error state.
+		hasErrored = false;
 	}
 
 	internal AudioPlayer(AudioPlayerOptions audioPlayerOptions)
@@ -341,13 +347,15 @@ partial class AudioPlayer : IAudioPlayer
 				cachePath = Path.Combine(FileSystem.CacheDirectory, $"{Guid.NewGuid()}.wav");
 			}
 
-			var fileStream = File.Create(cachePath);
-			audioStream.CopyTo(fileStream);
-			fileStream.Close();
+			using (var fileStream = File.Create(cachePath))
+			{
+				audioStream.CopyTo(fileStream);
+			}
 
 			file = cachePath;
 		}
 
+		sourceVersion++;
 		player.Reset();
 
 		// reapply audio attributes and preferred device (Reset clears all configuration)
@@ -369,36 +377,48 @@ partial class AudioPlayer : IAudioPlayer
 			audioFocusChangeListener = new AudioFocusChangeListener(this);
 		}
 
-		ConfigureAudioAttributes();
-		player.Completion += OnPlaybackEnded;
-
-		if (OperatingSystem.IsAndroidVersionAtLeast(23))
+		try
 		{
-			using var memoryStream = new MemoryStream();
-			audioStream.CopyTo(memoryStream);
-			audioBytes = memoryStream.ToArray();
-		}
-		else
-		{
-			// we always store the audio in a file in cache, as the audio stream needs to be accessed again in case the speed is changed
-			cachePath = Path.Combine(FileSystem.CacheDirectory, $"{Guid.NewGuid()}.wav");
+			ConfigureAudioAttributes();
+			player.Completion += OnPlaybackEnded;
+			player.Error += OnError;
+			completeOnError = true;
 
-			while (File.Exists(cachePath))
+			if (OperatingSystem.IsAndroidVersionAtLeast(23))
 			{
+				using var memoryStream = new MemoryStream();
+				audioStream.CopyTo(memoryStream);
+				audioBytes = memoryStream.ToArray();
+			}
+			else
+			{
+				// we always store the audio in a file in cache, as the audio stream needs to be accessed again in case the speed is changed
 				cachePath = Path.Combine(FileSystem.CacheDirectory, $"{Guid.NewGuid()}.wav");
+
+				while (File.Exists(cachePath))
+				{
+					cachePath = Path.Combine(FileSystem.CacheDirectory, $"{Guid.NewGuid()}.wav");
+				}
+
+				using (var fileStream = File.Create(cachePath))
+				{
+					audioStream.CopyTo(fileStream);
+				}
+
+				file = cachePath;
 			}
 
-			var fileStream = File.Create(cachePath);
-			audioStream.CopyTo(fileStream);
-			fileStream.Close();
+			PrepareAudioSource();
 
-			file = cachePath;
+			// Set preferred output device if specified (API 28+)
+			SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDevice);
 		}
-
-		PrepareAudioSource();
-
-		// Set preferred output device if specified (API 28+)
-		SetPreferredOutputDevice(audioPlayerOptions.PreferredOutputDevice);
+		catch
+		{
+			// Release the native player and any cache file created for the stream.
+			Dispose();
+			throw;
+		}
 	}
 
 
@@ -512,7 +532,12 @@ partial class AudioPlayer : IAudioPlayer
 
 	public void Seek(double position)
 	{
-		player.SeekTo((int)(position * 1000D));
+		// A player in the Error state cannot seek; it must be recreated.
+		if (!hasErrored)
+		{
+			player.SeekTo((int)(position * 1000D));
+		}
+
 		stopwatch = new AudioStopwatch(TimeSpan.FromSeconds(position), Speed);
 		if (IsPlaying)
 		{
@@ -539,7 +564,7 @@ partial class AudioPlayer : IAudioPlayer
 
 		//this improves stability on older devices but has minor performance impact
 		// We need to check whether the player is null or not as the user might have dipsosed it in an event handler to PlaybackEnded above.
-		if (!OperatingSystem.IsAndroidVersionAtLeast(23))
+		if (!OperatingSystem.IsAndroidVersionAtLeast(23) && !hasErrored)
 		{
 			player.SeekTo(0);
 			player.Stop();
@@ -552,7 +577,35 @@ partial class AudioPlayer : IAudioPlayer
 
 	void OnError(object? sender, MediaPlayer.ErrorEventArgs e)
 	{
+		hasErrored = true;
+		var erroredSourceVersion = sourceVersion;
+
+		// Stream players previously had no error listener, so Android raised Completion after an error.
+		// Keep raising PlaybackEnded so callers waiting for it (such as AsyncAudioPlayer.PlayAsync) still finish,
+		// but raise it here so the native completion handler does not run against the errored player.
+		// Finalize the failed playback before user code runs, so an Error handler can start a new source.
+		isPlaying = false;
+		wasPlayingBeforeFocusLoss = false;
+		stopwatch.Reset();
+		AbandonAudioFocus();
+
+		if (completeOnError)
+		{
+			e.Handled = true;
+		}
+
 		OnError(e);
+
+		if (completeOnError)
+		{
+			// A handler may have cleared Handled; Android would then also raise Completion.
+			e.Handled = true;
+		}
+
+		if (completeOnError && erroredSourceVersion == sourceVersion)
+		{
+			PlaybackEnded?.Invoke(this, EventArgs.Empty);
+		}
 	}
 
 	bool RequestAudioFocus()

@@ -6,6 +6,7 @@ public class MyLibraryPageViewModel : BaseViewModel
 {
 	public Command AddRecordingCommand { get; }
 	public Command AddStreamerCommand { get; }
+	public Command OpenPlayAudioBehaviorCommand { get; }
 	public Command OpenMusicCommand { get; }
 	public ObservableCollection<MusicItemViewModel> Music { get; }
 
@@ -19,6 +20,7 @@ public class MyLibraryPageViewModel : BaseViewModel
 
 		AddRecordingCommand = new Command(async () => await AddRecording());
 		AddStreamerCommand = new Command(async () => await AddStreaming());
+		OpenPlayAudioBehaviorCommand = new Command(async () => await Shell.Current.GoToAsync(Routes.PlayAudioBehavior.RouteName));
 		OpenMusicCommand = new Command(async (object item) => await OnMusicItemSelected((MusicItemViewModel)item));
 	}
 	

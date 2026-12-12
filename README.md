@@ -73,6 +73,29 @@ Now that you know how to use the `AudioManager` class, please refer to the follo
 * [Stream audio](docs/audio-streamer.md)
 * [Audio listeners](docs/audio-listeners.md)
 
+### Play audio when a view is tapped
+
+Use `PlayAudioBehavior` to play a file included in your app package when a view is tapped. The behavior follows the view's binding context, so `AudioFile` can be bound to a view-model property:
+
+```xml
+<ContentPage xmlns:audio="clr-namespace:Plugin.Maui.Audio;assembly=Plugin.Maui.Audio" ...>
+    <Label Text="Play sound">
+        <Label.Behaviors>
+            <audio:PlayAudioBehavior AudioFile="{Binding AudioFile}" />
+        </Label.Behaviors>
+    </Label>
+</ContentPage>
+```
+
+* The audio file must be included as a `MauiAsset` (for example in `Resources/Raw`).
+* On a `Button` or `ImageButton`, playback starts from the `Clicked` event; other views use a tap gesture.
+* Tapping again while the sound is playing restarts it.
+* The player is created on the first tap. It is released when the view is unloaded or `AudioFile` changes (a sound that is already playing finishes first), and immediately when the behavior is removed. If the player reports an error, the next tap creates a new player.
+* On iOS and macOS, when the player's `SessionLifetime` is not `KeepSessionAlive`, changing `AudioFile` stops the sound that is still playing, because ending the audio session would also stop the new sound.
+* On Android, audio focus management is enabled by default, so a sound started by another player (including another `PlayAudioBehavior`) stops a sound that is still playing.
+* Use one behavior instance per view. Sharing an instance, for example through `Style.Behaviors`, is not supported.
+* Subscribe to `PlaybackFailed` to handle file-loading, playback-start, or native player errors. The event is raised on the UI thread.
+
 ### Output Device Selection
 
 You can control which audio output device is used for playback. For example, force audio through the device speaker even when Bluetooth is connected:

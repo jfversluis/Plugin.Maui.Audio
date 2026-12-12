@@ -85,18 +85,37 @@ public class AsyncAudioPlayer : IAudio
 	/// <returns>A <see cref="Task"/> that represents the asynchronous operation, awaiting this method will wait until the audio has finished playing before continuing.</returns>
 	public async Task PlayAsync(CancellationToken cancellationToken)
 	{
-		var taskCompletionSource = new TaskCompletionSource();
+		var taskCompletionSource = new TaskCompletionSource<bool>();
 
 		stopCancellationToken = new();
 
-		audioPlayer.PlaybackEnded += (o, e) => taskCompletionSource.TrySetResult();
+		void OnPlaybackFinished(object? sender, EventArgs e) => taskCompletionSource.TrySetResult(false);
+		void OnPlaybackFailed(object? sender, EventArgs e) => taskCompletionSource.TrySetResult(true);
 
-		audioPlayer.Play();
+		// A playback error also finishes the call, so it does not wait for an end that never comes.
+		audioPlayer.PlaybackEnded += OnPlaybackFinished;
+		audioPlayer.Error += OnPlaybackFailed;
 
-		await Task.WhenAny(
-			taskCompletionSource.Task,
-			cancellationToken.WhenCanceled(),
-			stopCancellationToken.Token.WhenCanceled());
+		try
+		{
+			audioPlayer.Play();
+
+			await Task.WhenAny(
+				taskCompletionSource.Task,
+				cancellationToken.WhenCanceled(),
+				stopCancellationToken.Token.WhenCanceled());
+		}
+		finally
+		{
+			audioPlayer.PlaybackEnded -= OnPlaybackFinished;
+			audioPlayer.Error -= OnPlaybackFailed;
+		}
+
+		// After an error, an Error handler may already have started a new source; don't stop it.
+		if (taskCompletionSource.Task is { IsCompletedSuccessfully: true, Result: true })
+		{
+			return;
+		}
 
 		audioPlayer.Stop();
 	}
