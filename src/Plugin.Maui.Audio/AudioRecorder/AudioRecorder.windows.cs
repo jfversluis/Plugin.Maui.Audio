@@ -111,24 +111,25 @@ partial class AudioRecorder : IAudioRecorder
 		uint sampleRate = (uint)options.SampleRate;
 		uint channelCount = (uint)options.Channels;
 		uint bitsPerSample = (uint)options.BitDepth;
+		uint bitRate = (uint)options.BitRate;
 
 		switch (options.Encoding)
 		{
 			case Encoding.Wav:
 				var profilePCM = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Auto);
-				profilePCM.Audio = AudioEncodingProperties.CreatePcm(sampleRate, channelCount, bitsPerSample);
+				profilePCM.Audio = AudioEncodingProperties.CreatePcm(sampleRate, channelCount, bitsPerSample: bitsPerSample);
 				return profilePCM;
 			case Encoding.Flac:
 				var profileFlac = MediaEncodingProfile.CreateFlac(AudioEncodingQuality.Auto);
-				profileFlac.Audio = AudioEncodingProperties.CreateFlac(sampleRate, channelCount, bitsPerSample);
+				profileFlac.Audio = AudioEncodingProperties.CreateFlac(sampleRate, channelCount, bitsPerSample: bitsPerSample);
 				return profileFlac;
 			case Encoding.Alac:
 				var profileAlac = MediaEncodingProfile.CreateAlac(AudioEncodingQuality.Auto);
-				profileAlac.Audio = AudioEncodingProperties.CreateAlac(sampleRate, channelCount, bitsPerSample);
+				profileAlac.Audio = AudioEncodingProperties.CreateAlac(sampleRate, channelCount, bitsPerSample: bitsPerSample);
 				return profileAlac;
 			case Encoding.Aac: // create aac in .m4a file
 				var profileAac = MediaEncodingProfile.CreateM4a(AudioEncodingQuality.Auto);
-				profileAac.Audio = AudioEncodingProperties.CreateAac(sampleRate, channelCount, bitsPerSample);
+				profileAac.Audio = AudioEncodingProperties.CreateAac(sampleRate, channelCount, bitrate: bitRate);
 				return profileAac;
 			default:
 				throw new NotSupportedException("Encoding not supported");
