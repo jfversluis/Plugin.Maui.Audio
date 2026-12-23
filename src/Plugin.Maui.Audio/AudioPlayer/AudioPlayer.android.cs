@@ -356,6 +356,12 @@ partial class AudioPlayer : IAudioPlayer
 		}
 
 		sourceVersion++;
+
+		// Reset stops any current playback, so the playing state must be cleared too.
+		// Otherwise Play() would call Pause() on the newly prepared player, which moves it into the Error state.
+		isPlaying = false;
+		wasPlayingBeforeFocusLoss = false;
+		stopwatch = new AudioStopwatch(TimeSpan.Zero, Speed);
 		player.Reset();
 
 		// reapply audio attributes and preferred device (Reset clears all configuration)
